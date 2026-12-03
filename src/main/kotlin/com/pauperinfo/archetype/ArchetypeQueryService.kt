@@ -1,28 +1,16 @@
 package com.pauperinfo.archetype
 
-import com.pauperinfo.card.enums.Color
 import jakarta.persistence.EntityManager
 import jakarta.persistence.PersistenceContext
 import org.springframework.stereotype.Service
 
-// colors is the archetype's color identity, taken from its decks (the most common
-// deck color set). overallWinrate / overallMatches are the scraped aggregate win
-// rate (percent) and total games behind it, or null if no matchup data was scraped.
-data class ArchetypeSummary(
-    val name: String,
-    val deckCount: Long,
-    val colors: List<Color>,
-    val overallWinrate: Int?,
-    val overallMatches: Int?,
-)
-
-data class ArchetypeCardWeight(val name: String, val inclusion: Float)
+// An archetype is just a free-text label recorded against a tournament player or a
+// casual match - there is no archetype table. Everything here is derived from those
+// two schemas.
+data class ArchetypeSummary(val name: String)
 
 // One head-to-head matchup: win rate (percent) vs [opponent] over [matches] games.
 data class ArchetypeMatchupWeight(val opponent: String, val winrate: Int, val matches: Int)
-
-// An archetype a card belongs to, with how central the card is to it (inclusion).
-data class CardArchetype(val archetype: String, val inclusion: Float)
 
 // One person's record playing this archetype, in tournaments or casual. playerId
 // links to their profile (competitor id for tournaments, casual player id for casual);
@@ -38,13 +26,6 @@ data class ArchetypePlayerRecord(
 
 data class ArchetypeDetail(
     val name: String,
-    val deckCount: Long,
-    // Color identity, taken from the archetype's decks (the most common color set).
-    val colors: List<Color>,
-    // Aggregate win rate across all matchups (the scraped "Overall" figure), or null
-    // if no matchup data was scraped for this archetype.
-    val overallWinrate: Int?,
-    val overallMatches: Int?,
     // Match win rates (percent) computed from your own recorded tournament and casual
     // matches, with the number of matches behind each. Null when none recorded.
     val tournamentWinrate: Int?,
@@ -55,117 +36,64 @@ data class ArchetypeDetail(
     // casual games. Most matches first.
     val tournamentPlayers: List<ArchetypePlayerRecord>,
     val casualPlayers: List<ArchetypePlayerRecord>,
-    val cards: List<ArchetypeCardWeight>,
-    val matchups: List<ArchetypeMatchupWeight>,
 )
 
 @Service
-class ArchetypeQueryService(
-    @PersistenceContext private val entityManager: EntityManager,
-    private val archetypeCardRepository: ArchetypeCardRepository,
-    private val archetypeMatchupRepository: ArchetypeMatchupRepository,
-) {
+class ArchetypeQueryService(@PersistenceContext private val entityManager: EntityManager) {
 
-    // All archetypes that decks were classified into, with deck counts (desc).
+    // Every archetype name recorded anywhere, alphabetically. Names are matched
+    // case- and whitespace-insensitively, with the first spelling seen as the label,
+    // so "burn" and "Burn " collapse into one entry.
     @Suppress("UNCHECKED_CAST")
     fun list(): List<ArchetypeSummary> {
-        // Left-join the scraped "Overall" matchup row for each archetype's aggregate
-        // win rate (one such row per archetype, so it's safe to group by it).
-        val rows = entityManager.createNativeQuery(
-            """
-            SELECT d.archetype, count(*) AS decks, m.winrate, m.matches
-            FROM metagame.deck d
-            LEFT JOIN metagame.archetype_matchup m
-              ON m.archetype = d.archetype AND m.opponent = 'Overall'
-            WHERE d.archetype IS NOT NULL
-            GROUP BY d.archetype, m.winrate, m.matches
-            ORDER BY decks DESC
-            """.trimIndent()
-        ).resultList as List<Array<Any?>>
-        val colorsByArchetype = colorsByArchetype()
-        return rows.map {
-            val name = it[0] as String
-            ArchetypeSummary(
-                name,
-                (it[1] as Number).toLong(),
-                colorsByArchetype[name] ?: emptyList(),
-                (it[2] as Number?)?.toInt(),
-                (it[3] as Number?)?.toInt(),
-            )
-        }
-    }
-
-    // An archetype's color identity is derived from the cards that define it: a color
-    // counts if some profile card of that color is a defining staple (inclusion >=
-    // [COLOR_INCLUSION_THRESHOLD]). This ignores splash one-ofs; a deck whose colored
-    // cards are all fringe (e.g. an artifact/Tron shell) yields no colors (colorless).
-    @Suppress("UNCHECKED_CAST")
-    private fun colorsByArchetype(): Map<String, List<Color>> {
-        val rows = entityManager.createNativeQuery(
-            """
-            SELECT ac.archetype, col
-            FROM metagame.archetype_card ac
-            JOIN metagame.card c ON c.name = ac.card_name, unnest(c.colors) AS col
-            GROUP BY ac.archetype, col
-            HAVING max(ac.inclusion) >= :threshold
-            """.trimIndent()
-        ).setParameter("threshold", COLOR_INCLUSION_THRESHOLD).resultList as List<Array<Any?>>
-        return rows.groupBy({ it[0] as String }, { it[1] as String })
-            .mapValues { (_, names) -> orderColors(names.toSet()) }
-    }
-
-    // Card-derived colors for one archetype (see colorsByArchetype).
-    @Suppress("UNCHECKED_CAST")
-    private fun colorsFor(name: String): List<Color> {
         val names = entityManager.createNativeQuery(
             """
-            SELECT col
-            FROM metagame.archetype_card ac
-            JOIN metagame.card c ON c.name = ac.card_name, unnest(c.colors) AS col
-            WHERE ac.archetype = :name
-            GROUP BY col
-            HAVING max(ac.inclusion) >= :threshold
+            SELECT min(btrim(name)) AS label
+            FROM (
+                SELECT archetype AS name FROM tournament.player
+                UNION ALL
+                SELECT player1_archetype FROM casual.match
+                UNION ALL
+                SELECT player2_archetype FROM casual.match
+            ) t
+            WHERE name IS NOT NULL AND btrim(name) <> ''
+            GROUP BY lower(btrim(name))
+            ORDER BY label
             """.trimIndent()
-        ).setParameter("name", name)
-            .setParameter("threshold", COLOR_INCLUSION_THRESHOLD)
-            .resultList as List<String>
-        return orderColors(names.toSet())
+        ).resultList as List<String>
+        return names.map { ArchetypeSummary(it) }
     }
 
-    // Canonical WUBRG order (the Color enum's declaration order).
-    private fun orderColors(names: Set<String>): List<Color> =
-        Color.entries.filter { it.name in names }
-
-    // Deck count + the scraped card profile (how the archetype is classified).
+    // An archetype's own page: your win rates on it and who has played it. Null when
+    // the name has never been recorded, so an unknown name 404s rather than rendering
+    // an empty page. A name recorded but never played yet resolves, with empty tables.
     fun get(name: String): ArchetypeDetail? {
-        val deckCount = (entityManager.createNativeQuery(
-            "SELECT count(*) FROM metagame.deck WHERE archetype = :name"
-        ).setParameter("name", name).singleResult as Number).toLong()
-
-        val cards = archetypeCardRepository.findByArchetypeOrderByInclusionDesc(name)
-            .map { ArchetypeCardWeight(it.cardName, it.inclusion) }
-
-        // Split the scraped matchups into the aggregate "Overall" figure and the
-        // per-opponent matchups (most-played first).
-        val allMatchups = archetypeMatchupRepository.findByArchetypeOrderByMatchesDesc(name)
-        val overall = allMatchups.firstOrNull { it.opponent == ArchetypeScrapeService.OVERALL }
-        val matchups = allMatchups
-            .filter { it.opponent != ArchetypeScrapeService.OVERALL }
-            .map { ArchetypeMatchupWeight(it.opponent, it.winrate, it.matches) }
-
-        // Unknown archetype: no decks and no profile.
-        if (deckCount == 0L && cards.isEmpty() && allMatchups.isEmpty()) return null
+        if (!isRecorded(name)) return null
 
         val tournament = recordWinrate(name, tournamentRows(name))
         val casual = recordWinrate(name, casualRows(name))
         return ArchetypeDetail(
-            name, deckCount, colorsFor(name),
-            overall?.winrate, overall?.matches,
+            name,
             tournament.first, tournament.second,
             casual.first, casual.second,
             tournamentPlayers(name), casualPlayers(name),
-            cards, matchups,
         )
+    }
+
+    // Has this archetype been registered by a tournament player or logged on a
+    // casual match? Counts registrations, not reported matches.
+    private fun isRecorded(name: String): Boolean {
+        val count = (entityManager.createNativeQuery(
+            """
+            SELECT
+              (SELECT count(*) FROM tournament.player
+               WHERE lower(btrim(archetype)) = lower(:name))
+              + (SELECT count(*) FROM casual.match
+                 WHERE lower(btrim(player1_archetype)) = lower(:name)
+                    OR lower(btrim(player2_archetype)) = lower(:name))
+            """.trimIndent()
+        ).setParameter("name", name).singleResult as Number).toLong()
+        return count > 0
     }
 
     // Competitors who ran this archetype in recorded tournaments, with their match
@@ -317,15 +245,9 @@ class ArchetypeQueryService(
         return if (matches == 0) null to 0 else Math.round(wins * 100.0 / matches).toInt() to matches
     }
 
-    // Per-opponent matchups for an archetype from a given source: "global" is the
-    // scraped mtgdecks figures; "tournament"/"casual" are computed from your own
-    // recorded matches. Sorted by sample size (most matches first).
+    // Per-opponent matchups for an archetype, computed from your own recorded
+    // "tournament" or "casual" matches. Sorted by sample size (most matches first).
     fun matchupsFor(name: String, source: String): List<ArchetypeMatchupWeight> = when (source) {
-        "global" -> {
-            val all = archetypeMatchupRepository.findByArchetypeOrderByMatchesDesc(name)
-            all.filter { it.opponent != ArchetypeScrapeService.OVERALL }
-                .map { ArchetypeMatchupWeight(it.opponent, it.winrate, it.matches) }
-        }
         "tournament" -> opponentMatchups(name, tournamentRows(name))
         "casual" -> opponentMatchups(name, casualRows(name))
         else -> emptyList()
@@ -354,16 +276,5 @@ class ArchetypeQueryService(
         return agg.entries
             .map { (opponent, b) -> ArchetypeMatchupWeight(opponent, Math.round(b[0] * 100.0 / b[1]).toInt(), b[1]) }
             .sortedByDescending { it.matches }
-    }
-
-    // Archetypes whose scraped profile includes the given card (most-central first).
-    fun archetypesForCard(cardName: String): List<CardArchetype> =
-        archetypeCardRepository.findByCardNameOrderByInclusionDesc(cardName)
-            .map { CardArchetype(it.archetype, it.inclusion) }
-
-    companion object {
-        // A color counts toward an archetype's identity only if one of its cards of
-        // that color appears in at least this fraction of the archetype's decks.
-        private const val COLOR_INCLUSION_THRESHOLD = 0.5
     }
 }

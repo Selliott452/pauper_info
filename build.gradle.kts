@@ -26,9 +26,7 @@ dependencies {
 	implementation("org.springframework.boot:spring-boot-starter-web")
 	implementation("org.jetbrains.kotlin:kotlin-reflect")
 	runtimeOnly("org.postgresql:postgresql")
-	implementation("com.google.guava:guava:33.4.8-jre")
 	implementation("com.fasterxml.jackson.module:jackson-module-kotlin")
-	implementation("org.jsoup:jsoup:1.18.3")
 	implementation("org.flywaydb:flyway-core")
 	implementation("org.flywaydb:flyway-database-postgresql")
 	testImplementation("org.springframework.boot:spring-boot-starter-test")
@@ -48,8 +46,9 @@ tasks.withType<Test> {
 
 jib {
 	from {
-		// Eclipse Temurin JRE 17 on Ubuntu (full distro, not distroless) so the app
-		// has the shared libraries Playwright's bundled browsers need at runtime.
+		// Eclipse Temurin JRE 17 on Ubuntu. The full distro was needed for the
+		// scrapers' bundled browsers; now that they're gone a distroless base
+		// would be smaller, but this one is known to work.
 		image = "eclipse-temurin:17-jre"
 	}
 	to {

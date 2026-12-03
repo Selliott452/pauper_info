@@ -5,7 +5,7 @@ import java.time.LocalDate
 import java.time.OffsetDateTime
 
 // Swiss tournament domain. Entirely self-contained in the "tournament" schema with
-// no references to the cards/decks/archetypes (public) tables.
+// no references to the casual tables.
 
 // A persistent competitor (person). Lives independently of tournaments; player
 // rows link to it so results aggregate into a career record.

@@ -5,7 +5,7 @@ import java.time.LocalDate
 import java.time.OffsetDateTime
 
 // Casual 1-on-1 match tracking. Self-contained in the "casual" schema with no
-// references to the tournament or metagame tables.
+// references to the tournament tables.
 
 @Entity
 @Table(name = "player", schema = "casual")

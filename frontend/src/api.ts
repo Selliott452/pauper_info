@@ -106,12 +106,12 @@ export interface ArchetypeMetagameRow {
 
 // Archetype representation + match record across all recorded tournaments.
 export function fetchTournamentMetagame(): Promise<ArchetypeMetagameRow[]> {
-  return apiGet(`/api/matchups/tournament-metagame`);
+  return apiGet(`/api/metagame/tournament`);
 }
 
 // Same breakdown over recorded casual matches (representation by appearances).
 export function fetchCasualMetagame(): Promise<ArchetypeMetagameRow[]> {
-  return apiGet(`/api/matchups/casual-metagame`);
+  return apiGet(`/api/metagame/casual`);
 }
 
 // --- Swiss tournament manager (separate from the metagame stats above) ----------
