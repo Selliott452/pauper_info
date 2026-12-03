@@ -44,154 +44,11 @@ export function pingApi(): void {
   fetch(`${API_BASE}/api/ping`).catch(() => {});
 }
 
-type ParamValue = string | number | string[] | undefined | null;
-
-// Builds a query string. Array values whose key is listed in `repeat` are sent as
-// repeated params (so values containing commas, e.g. card names, survive); other
-// arrays are comma-joined. Empty/nullish values are omitted.
-function toParams(obj: Record<string, ParamValue>, repeat: string[] = []): URLSearchParams {
-  const params = new URLSearchParams();
-  for (const [key, value] of Object.entries(obj)) {
-    if (value == null || value === "") continue;
-    if (Array.isArray(value)) {
-      if (value.length === 0) continue;
-      if (repeat.includes(key)) for (const v of value) params.append(key, v);
-      else params.set(key, value.join(","));
-    } else {
-      params.set(key, String(value));
-    }
-  }
-  return params;
-}
-
-// --- Cards ----------------------------------------------------------------------
-
-// Mirrors the Kotlin CardStatistics DTO returned by the Spring API.
-export interface CardStatistics {
-  id: string;
-  name: string;
-  colors: string[];
-  mainboardDeckCount: number;
-  sideboardDeckCount: number;
-  avgMainboardQuantity: number | null;
-  avgSideboardQuantity: number | null;
-  avgTotalQuantity: number | null;
-}
-
-// Mirrors the Kotlin CardDetail DTO (card metadata + play stats).
-export interface CardDetail {
-  id: string;
-  name: string;
-  manaCost: string | null;
-  cmc: number;
-  typeLine: string;
-  oracleText: string | null;
-  power: string | null;
-  toughness: string | null;
-  colors: string[];
-  rarity: string;
-  setCode: string;
-  imageUri: string | null;
-  backImageUri: string | null;
-  mainboardDeckCount: number;
-  sideboardDeckCount: number;
-  avgMainboardQuantity: number | null;
-  avgSideboardQuantity: number | null;
-  avgTotalQuantity: number | null;
-}
-
-export interface CooccurringCard {
-  id: string;
-  name: string;
-  colors: string[];
-  deckCount: number;
-}
-
-export interface CardCooccurrence {
-  cardName: string;
-  deckCount: number;
-  cooccurrences: CooccurringCard[];
-}
-
-export interface CardArchetype {
-  archetype: string;
-  inclusion: number;
-}
-
-// Calls GET /cards/{name}. Returns null on 404 (unknown card).
-export function fetchCardDetail(name: string): Promise<CardDetail | null> {
-  return apiGetOrNull(`/api/cards/${encodeURIComponent(name)}`);
-}
-
-// Calls GET /api/cards/{name}/cooccurrences.
-export function fetchCooccurrences(name: string, limit = 50): Promise<CardCooccurrence | null> {
-  return apiGetOrNull(`/api/cards/${encodeURIComponent(name)}/cooccurrences?limit=${limit}`);
-}
-
-// Archetypes a card belongs to (from the scraped profiles), most-central first.
-export function fetchCardArchetypes(name: string): Promise<CardArchetype[]> {
-  return apiGet(`/api/archetypes/by-card/${encodeURIComponent(name)}`);
-}
-
-// All card names, for autocomplete.
-export function fetchCardNames(): Promise<string[]> {
-  return apiGet(`/api/cards/names`);
-}
-
-// Matches the CardStatSort enum on the backend.
-export type SortBy =
-  | "NAME"
-  | "MAINBOARD_DECK_COUNT"
-  | "SIDEBOARD_DECK_COUNT"
-  | "AVG_MAINBOARD_QUANTITY"
-  | "AVG_SIDEBOARD_QUANTITY"
-  | "AVG_TOTAL_QUANTITY";
-
-export type SortDirection = "ASC" | "DESC";
-
-export interface StatisticsQuery {
-  colors?: string[];
-  colorMatch?: "within" | "exact";
-  names?: string[];
-  types?: string[];
-  minMainboardDecks?: number;
-  minSideboardDecks?: number;
-  sortBy?: SortBy;
-  direction?: SortDirection;
-  limit?: number;
-  offset?: number;
-}
-
-// Builds the query string and calls GET /cards/statistics.
-export function fetchCardStatistics(query: StatisticsQuery): Promise<CardStatistics[]> {
-  const params = toParams({
-    colors: query.colors,
-    colorMatch: query.colorMatch,
-    names: query.names,
-    types: query.types,
-    minMainboardDecks: query.minMainboardDecks,
-    minSideboardDecks: query.minSideboardDecks,
-    sortBy: query.sortBy,
-    direction: query.direction,
-    limit: query.limit,
-    offset: query.offset,
-  });
-  return apiGet(`/api/cards/statistics?${params}`);
-}
-
 // --- Archetypes -----------------------------------------------------------------
 
+// An archetype name recorded against a tournament player or a casual match.
 export interface ArchetypeSummary {
   name: string;
-  deckCount: number;
-  colors: string[];
-  overallWinrate: number | null;
-  overallMatches: number | null;
-}
-
-export interface ArchetypeCardWeight {
-  name: string;
-  inclusion: number;
 }
 
 export interface ArchetypeMatchupWeight {
@@ -211,23 +68,12 @@ export interface ArchetypePlayerRecord {
 
 export interface ArchetypeDetail {
   name: string;
-  deckCount: number;
-  colors: string[];
-  overallWinrate: number | null;
-  overallMatches: number | null;
   tournamentWinrate: number | null;
   tournamentMatches: number;
   casualWinrate: number | null;
   casualMatches: number;
   tournamentPlayers: ArchetypePlayerRecord[];
   casualPlayers: ArchetypePlayerRecord[];
-  cards: ArchetypeCardWeight[];
-  matchups: ArchetypeMatchupWeight[];
-}
-
-export interface ArchetypeScore {
-  archetype: string;
-  score: number;
 }
 
 export function fetchArchetypes(): Promise<ArchetypeSummary[]> {
@@ -238,112 +84,14 @@ export function fetchArchetype(name: string): Promise<ArchetypeDetail | null> {
   return apiGetOrNull(`/api/archetypes/${encodeURIComponent(name)}`);
 }
 
-export type MatchupSource = "global" | "tournament" | "casual";
+export type MatchupSource = "tournament" | "casual";
 
-// Per-opponent matchups for an archetype from one data source.
+// Per-opponent matchups for an archetype from one of your own match sources.
 export function fetchArchetypeMatchups(name: string, source: MatchupSource): Promise<ArchetypeMatchupWeight[]> {
   return apiGet(`/api/archetypes/${encodeURIComponent(name)}/matchups?source=${source}`);
 }
 
-// Ranked archetype scores for a deck (how it was classified + alternatives).
-export function fetchDeckRank(deckId: string, limit = 6): Promise<ArchetypeScore[]> {
-  return apiGet(`/api/archetypes/rank/${encodeURIComponent(deckId)}?limit=${limit}`);
-}
-
-// --- Decks ----------------------------------------------------------------------
-
-export interface DeckSummary {
-  id: string;
-  name: string | null;
-  author: string | null;
-  colors: string[];
-  archetype: string | null;
-  archetypeConfidence: string | null;
-}
-
-export interface DeckCardEntry {
-  cardId: string;
-  name: string;
-  manaCost: string | null;
-  cmc: number;
-  typeLine: string;
-  colors: string[];
-  imageUri: string | null;
-  quantity: number;
-}
-
-export interface DeckDetail {
-  id: string;
-  name: string | null;
-  author: string | null;
-  colors: string[];
-  createdAt: string | null;
-  updatedAt: string | null;
-  archetype: string | null;
-  archetypeConfidence: string | null;
-  mainboard: DeckCardEntry[];
-  sideboard: DeckCardEntry[];
-}
-
-export interface DeckListQuery {
-  colors?: string[];
-  colorMatch?: "within" | "exact";
-  author?: string;
-  name?: string;
-  archetypes?: string[];
-  confidences?: string[];
-  mainboardCards?: string[];
-  sideboardCards?: string[];
-  limit?: number;
-  offset?: number;
-}
-
-// Repeated (vs comma-joined) multi-value deck filters.
-const DECK_REPEAT = ["archetypes", "confidences", "mainboardCards", "sideboardCards"];
-
-export function fetchDeck(id: string): Promise<DeckDetail | null> {
-  return apiGetOrNull(`/api/decks/${encodeURIComponent(id)}`);
-}
-
-export function fetchDecks(query: DeckListQuery): Promise<DeckSummary[]> {
-  const params = toParams(query as Record<string, ParamValue>, DECK_REPEAT);
-  return apiGet(`/api/decks?${params}`);
-}
-
-export function fetchDecksCount(query: DeckListQuery): Promise<number> {
-  const { limit: _l, offset: _o, ...filters } = query;
-  const params = toParams(filters as Record<string, ParamValue>, DECK_REPEAT);
-  return apiGet(`/api/decks/count?${params}`);
-}
-
-// A random deck matching optional filters, or null if none match.
-export function fetchRandomDeck(query: {
-  archetypes?: string[];
-  confidences?: string[];
-  updatedWithinDays?: number;
-}): Promise<DeckSummary | null> {
-  const params = toParams(query, ["archetypes", "confidences"]);
-  return apiGetOrNull(`/api/decks/random?${params}`);
-}
-
-// --- Matchups -------------------------------------------------------------------
-
-export interface MatchupResult {
-  archetype: string;
-  opponent: string;
-  source: string;
-  games: number;
-  wins: number | null;
-  losses: number | null;
-  draws: number | null;
-  winRate: number | null;
-}
-
-// Win rate of one archetype vs another from a given source (global/tournament/casual).
-export function fetchMatchup(archetype: string, opponent: string, source: string): Promise<MatchupResult> {
-  const params = toParams({ archetype, opponent, source });
-  return apiGet(`/api/matchups?${params}`);
-}
+// --- Metagame breakdowns --------------------------------------------------------
 
 // One archetype's slice of the recorded-tournament metagame.
 export interface ArchetypeMetagameRow {

@@ -3,8 +3,6 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 import { fetchArchetype, fetchArchetypeMatchups, type MatchupSource } from "./api";
 import { BackLink } from "./BackLink";
-import { CardLink } from "./CardLink";
-import { ColorIdentity } from "./ManaSymbols";
 import { SortableTh } from "./SortableTh";
 import { Bar } from "./Bar";
 import { RecordTable } from "./RecordTable";
@@ -13,7 +11,6 @@ import { winrateColor } from "./winrate";
 
 type Dir = "asc" | "desc";
 type MatchupCol = "opponent" | "winrate" | "matches";
-type CardCol = "name" | "inclusion";
 
 export function ArchetypePage() {
   const { name = "" } = useParams();
@@ -22,10 +19,9 @@ export function ArchetypePage() {
     queryFn: () => fetchArchetype(name),
   });
 
-  // Each table sorts independently. Unset by default: rows show in the API's
-  // natural order until a header is clicked. Numbers start descending, text ascending.
+  // Unset by default: rows show in the API's natural order until a header is
+  // clicked. Numbers start descending, text ascending.
   const [matchupSort, setMatchupSort] = useState<{ col: MatchupCol; dir: Dir } | null>(null);
-  const [cardSort, setCardSort] = useState<{ col: CardCol; dir: Dir } | null>(null);
 
   function sortMatchups(col: MatchupCol) {
     setMatchupSort((s) =>
@@ -34,19 +30,12 @@ export function ArchetypePage() {
         : { col, dir: col === "opponent" ? "asc" : "desc" },
     );
   }
-  function sortCards(col: CardCol) {
-    setCardSort((s) =>
-      s?.col === col
-        ? { col, dir: s.dir === "asc" ? "desc" : "asc" }
-        : { col, dir: col === "name" ? "asc" : "desc" },
-    );
-  }
 
   const [showAllMatchups, setShowAllMatchups] = useState(false);
-  const [matchupSource, setMatchupSource] = useState<MatchupSource>("global");
+  const [matchupSource, setMatchupSource] = useState<MatchupSource>("tournament");
 
-  // Matchups are fetched per source so the user can switch between the scraped
-  // global figures and their own tournament/casual records.
+  // Matchups are fetched per source so the user can switch between their
+  // tournament and casual records.
   const { data: matchupData } = useQuery({
     queryKey: ["archetype-matchups", name, matchupSource],
     queryFn: () => fetchArchetypeMatchups(name, matchupSource),
@@ -69,20 +58,6 @@ export function ArchetypePage() {
   const displayMatchups = collapsedMatchups ? [...byWinrate.slice(0, 5), ...byWinrate.slice(-5)] : matchups;
   // Index at which the "best" group ends and the "worst" group begins (for a divider).
   const splitIndex = collapsedMatchups ? 5 : -1;
-  const [showAllCards, setShowAllCards] = useState(false);
-
-  const allCards = data?.cards ?? [];
-  const cards = cardSort
-    ? [...allCards].sort((a, b) => {
-        const s = cardSort.dir === "asc" ? 1 : -1;
-        return cardSort.col === "name" ? a.name.localeCompare(b.name) * s : (a.inclusion - b.inclusion) * s;
-      })
-    : allCards;
-
-  // Collapsed by default (when unsorted and there are more than 10): show only the
-  // 10 highest-inclusion cards. Sorting a column expands to the full list.
-  const collapsedCards = !cardSort && !showAllCards && allCards.length > 10;
-  const displayCards = collapsedCards ? [...allCards].sort((a, b) => b.inclusion - a.inclusion).slice(0, 10) : cards;
 
   return (
     <main className="page">
@@ -95,22 +70,9 @@ export function ArchetypePage() {
 
       {data && (
         <>
-          <h1 style={{ marginBottom: "0.25rem" }}>
-            {data.name}
-            <span style={{ marginLeft: 8, fontSize: "0.7em", verticalAlign: "middle" }}>
-              <ColorIdentity colors={data.colors} />
-            </span>
-          </h1>
-          <p style={{ color: "#555", margin: "0 0 0.5rem" }}>
-            {data.deckCount.toLocaleString()} decks
-            {" · "}
-            <Link to={`/decks?archetypes=${encodeURIComponent(data.name)}`}>
-              Browse these decks →
-            </Link>
-          </p>
+          <h1 style={{ marginBottom: "0.25rem" }}>{data.name}</h1>
 
           <div style={{ display: "flex", flexWrap: "wrap", gap: "1.5rem", margin: "0 0 0.25rem" }}>
-            <WinrateStat label="Global" winrate={data.overallWinrate} matches={data.overallMatches} />
             <WinrateStat label="Tournament" winrate={data.tournamentWinrate} matches={data.tournamentMatches} />
             <WinrateStat label="Casual" winrate={data.casualWinrate} matches={data.casualMatches} />
           </div>
@@ -153,13 +115,12 @@ export function ArchetypePage() {
             </div>
           </section>
 
-          <div className="aligned-cols">
-          {(data.matchups.length > 0 || data.tournamentMatches > 0 || data.casualMatches > 0) && (
+          {(data.tournamentMatches > 0 || data.casualMatches > 0) && (
             <section>
               <h2 style={{ marginBottom: "0.25rem", marginTop: 0 }}>Matchups</h2>
 
               <div style={{ display: "flex", gap: "0.4rem", marginTop: "0.5rem" }}>
-                {(["global", "tournament", "casual"] as MatchupSource[]).map((s) => (
+                {(["tournament", "casual"] as MatchupSource[]).map((s) => (
                   <button
                     key={s}
                     className={`pill ${matchupSource === s ? "active" : ""}`}
@@ -231,67 +192,14 @@ export function ArchetypePage() {
               </div>
             </section>
           )}
-
-          <section>
-          <h2 style={{ margin: "0 0 0.25rem" }}>How it's classified</h2>
-
-          {/* Empty placeholder occupying the matchups toolbar's subgrid row so the
-              two tables stay aligned. */}
-          <div className="toolbar-placeholder" aria-hidden="true" />
-
-          <div style={{ marginTop: "0.6rem" }}>
-          <table className="data-table" style={{ maxWidth: 520 }}>
-            <thead>
-              <tr>
-                <SortableTh label="Card" active={cardSort?.col === "name"} dir={cardSort?.dir ?? "desc"} onClick={() => sortCards("name")} />
-                <SortableTh label="Inclusion" width={220} active={cardSort?.col === "inclusion"} dir={cardSort?.dir ?? "desc"} onClick={() => sortCards("inclusion")} />
-              </tr>
-            </thead>
-            <tbody>
-              {displayCards.map((c) => (
-                <tr key={c.name}>
-                  <td data-label="Card">
-                    <CardLink name={c.name} />
-                  </td>
-                  <td data-label="Inclusion">
-                    <Bar ratio={c.inclusion} label={`${Math.round(c.inclusion * 100)}%`} />
-                  </td>
-                </tr>
-              ))}
-              {collapsedCards && (
-                <tr>
-                  <td colSpan={2} style={{ textAlign: "center", color: "#999", fontSize: "0.85rem", padding: "0.3rem" }}>
-                    ⋯ {allCards.length - 10} more ⋯
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-
-          {collapsedCards ? (
-            <button className="pill" style={{ marginTop: "0.5rem" }} onClick={() => setShowAllCards(true)}>
-              Show all {allCards.length} cards
-            </button>
-          ) : (
-            showAllCards &&
-            allCards.length > 10 &&
-            !cardSort && (
-              <button className="pill" style={{ marginTop: "0.5rem" }} onClick={() => setShowAllCards(false)}>
-                Show less
-              </button>
-            )
-          )}
-          </div>
-          </section>
-          </div>
         </>
       )}
     </main>
   );
 }
 
-// A labelled win-rate stat (Global / Tournament / Casual) with its match count,
-// or a dash when there's no data.
+// A labelled win-rate stat (Tournament / Casual) with its match count, or a dash
+// when there's no data.
 function WinrateStat({ label, winrate, matches }: { label: string; winrate: number | null; matches: number | null }) {
   return (
     <div>

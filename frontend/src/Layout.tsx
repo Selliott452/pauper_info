@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, Outlet, useLocation } from "react-router-dom";
-import { IconAffiliate, IconArrowsShuffle, IconCards, IconChartPie, IconDroplet, IconHeart, IconLayoutGrid, IconMenu2, IconScale, IconSwords, IconTrophy, IconUsers, IconX } from "@tabler/icons-react";
+import { IconAffiliate, IconChartPie, IconMenu2, IconSwords, IconTrophy, IconUsers, IconX } from "@tabler/icons-react";
 
 function navClass(active: boolean): string {
   return active ? "nav-item active" : "nav-item";
@@ -13,18 +13,12 @@ export function Layout() {
   const [menuOpen, setMenuOpen] = useState(false);
   const closeMenu = () => setMenuOpen(false);
   const onArchetypes = pathname.startsWith("/archetypes");
-  const onCards = pathname.startsWith("/cards");
-  const onDecks = pathname.startsWith("/decks");
-  const onRandom = pathname === "/random-deck";
-  const onMatchups = pathname.startsWith("/matchups");
   const onMetagame = pathname === "/tournaments/metagame";
   const onPlayers = pathname.startsWith("/tournaments/players");
   const onTournaments = pathname.startsWith("/tournaments") && !onMetagame && !onPlayers;
   const onCasualPlayers = pathname.startsWith("/matches/players");
   const onCasualMetagame = pathname === "/matches/metagame";
   const onMatches = pathname === "/matches";
-  const onManaTracker = pathname === "/tools/mana-tracker";
-  const onLifeTracker = pathname === "/tools/life-tracker";
 
   return (
     <div className="app-shell">
@@ -72,36 +66,10 @@ export function Layout() {
             Players
           </Link>
 
-          <div className="nav-group-label">Discover</div>
+          <div className="nav-group-label">Reference</div>
           <Link to="/archetypes" className={navClass(onArchetypes)}>
             <IconAffiliate size={18} stroke={2} />
             Archetypes
-          </Link>
-          <Link to="/matchups" className={navClass(onMatchups)}>
-            <IconScale size={18} stroke={2} />
-            Matchups
-          </Link>
-          <Link to="/cards" className={navClass(onCards)}>
-            <IconCards size={18} stroke={2} />
-            Cards
-          </Link>
-          <Link to="/decks" className={navClass(onDecks)}>
-            <IconLayoutGrid size={18} stroke={2} />
-            Decks
-          </Link>
-          <Link to="/random-deck" className={navClass(onRandom)}>
-            <IconArrowsShuffle size={18} stroke={2} />
-            Random deck
-          </Link>
-
-          <div className="nav-group-label">Tools</div>
-          <Link to="/tools/mana-tracker" className={navClass(onManaTracker)}>
-            <IconDroplet size={18} stroke={2} />
-            Mana tracker
-          </Link>
-          <Link to="/tools/life-tracker" className={navClass(onLifeTracker)}>
-            <IconHeart size={18} stroke={2} />
-            Life tracker
           </Link>
         </div>
       </nav>
