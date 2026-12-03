@@ -1,39 +1,48 @@
 # pauper-info
 
-Deck and card statistics for the Magic: The Gathering **Pauper** format.
+Tournament and casual play tracking for the Magic: The Gathering **Pauper** format.
 
 - **Backend** - Spring Boot / Kotlin REST API (`:8080`), Postgres for storage.
 - **Frontend** - React + Vite SPA (`frontend/`, dev server on `:5173`).
-- **Sidecar** - a small Python (FastAPI + `curl_cffi`) HTTP proxy (`:8081`) used
-  only to fetch from Moxfield and mtgdecks (it impersonates a browser to get past
-  Cloudflare). All parsing and business logic lives in Kotlin; the sidecar just
-  returns raw response bodies.
+
+## What's in it
+
+- **Tournaments** - Swiss pairing, standings with tiebreakers, a round timer,
+  player drops, per-round result reporting, and a `/tournaments/latest` QR
+  redirect that lands on the current round.
+- **Competitors** - persistent players whose results aggregate into a career
+  record across every event they enter.
+- **Casual matches** - one-off games logged between players, with their own
+  leaderboard and per-player pages.
+- **Metagame** - the archetype breakdown of everything recorded, for tournaments
+  and casual play separately, plus a page per archetype showing your win rate on
+  it and who has played it.
+
+An **archetype is just free text** recorded against a tournament player or a
+casual match - there is no archetype table. `GET /api/archetypes` derives the list
+from the names actually recorded, so the autocomplete grows as you use the app,
+and names are matched case- and whitespace-insensitively.
 
 ## Prerequisites
 
-- JDK 21+ and the Gradle wrapper (`./gradlew`)
-- Postgres running locally with a database named `pauper-db` (credentials
-  `postgres` / `postgres` - see `src/main/resources/application.properties`)
-- Python 3.10+ for the sidecar
-- Node 20+ for the frontend
+- JDK 17+ and the Gradle wrapper (`./gradlew`). The build targets Java 17 through
+  a Gradle toolchain, so a Java 17 JDK needs to be resolvable even if your default
+  is newer.
+- Postgres with a database named `pauper-db` (credentials `postgres` / `postgres`
+  - see `src/main/resources/application.properties`), or an external database (see
+  below).
+- Node 20+ for the frontend.
 
 ## Running locally
 
-Start these in order. All REST endpoints are served under the `/api` prefix.
+All REST endpoints are served under the `/api` prefix.
 
-1. **Sidecar** (required before any Moxfield or archetype sync):
-   ```bash
-   cd moxfield-proxy
-   pip install -r requirements.txt
-   python main.py          # serves POST /fetch on :8081
-   ```
-
-2. **API** (runs Flyway migrations automatically on startup):
+1. **API** (runs Flyway migrations automatically on startup):
    ```bash
    ./gradlew bootRun       # serves on :8080
    ```
 
-3. **Frontend** (optional for sync; needed for the UI):
+2. **Frontend**:
    ```bash
    cd frontend
    npm install
@@ -53,104 +62,62 @@ activate the `external` Spring profile and supply the connection env vars.
   set -a; source .env.external; set +a
   ./gradlew bootRun
   ```
-  (On PowerShell, set the same vars with `$env:NAME = "value"` before `./gradlew bootRun`.)
+  Note the file is bash-formatted: values may be single-quoted, which `source`
+  strips. A PowerShell loader has to strip those quotes itself, or the password
+  arrives with them attached and authentication fails.
 - **Deployed (Cloud Run):** set `SPRING_PROFILES_ACTIVE=external` plus the
   `EXTERNAL_DB_*` env vars on the service.
 
 If your provider offers a pooled connection, use a **session-mode** endpoint
 (typically port 5432), not a transaction-mode pooler - Hibernate and Flyway rely
 on prepared statements / session state that transaction poolers don't support.
-See `src/main/resources/application-external.properties`.
+See `src/main/resources/application-external.properties`. The same applies to
+`pg_dump`, which needs a session-mode connection to run at all.
 
 You can also override the local datasource directly with `SPRING_DATASOURCE_URL`,
 `SPRING_DATASOURCE_USERNAME`, and `SPRING_DATASOURCE_PASSWORD` without using a profile.
 
-The sync pipeline below runs against whichever database is active, so by default
-it populates your local Postgres.
+## Schema and migrations
 
-## Data sync pipeline
+Two Postgres schemas, independent of each other, each with its own migration:
 
-The database is populated by triggering the steps below **in order** - each one
-depends on the data produced by the previous step. Every endpoint kicks off an
-**asynchronous** background job and returns immediately with `202 Accepted`, so
-watch the application logs to see progress and know when a step has finished
-before starting the next one.
+- `tournament` - competitor, event, player, round, match (`R__tournament.sql`)
+- `casual` - player, match (`R__casual.sql`)
 
-### 1. Sync cards from Scryfall
+Every migration is **repeatable** (`R__`) and idempotent, applied by an explicit
+`FlywayConfig` bean on startup (Spring's Flyway auto-config is disabled).
 
-Populates the `card` table with every pauper-legal card (one printing per card).
-This must run first: deck and archetype steps resolve cards by name against this
-table.
+To change the schema, **rewrite a migration in place - do not delete the file.**
+Repeatable migrations re-run whenever their checksum changes, so an edit applies
+itself on the next boot. Deleting a file instead orphans its already-applied rows
+in `flyway_schema_history`, and Flyway validation can reject an applied migration
+it cannot resolve locally, which stops the app booting. `R__init.sql` is a worked
+example: it used to create a `metagame` schema that no longer exists, and now
+drops it.
 
-```bash
-curl -X POST http://localhost:8080/api/scryfall/sync
-```
+If you ever add a versioned migration, start at `V2__`. `FlywayConfig` enables
+`baselineOnMigrate`, which baselines a non-empty schema at version 1 and would
+silently skip a `V1__`.
 
-### 2. Discover decks on Moxfield
+## Deployment
 
-Searches Moxfield for pauper decks containing each card we know about and records
-their public IDs (decklists are not fetched yet). Requires the sidecar.
+Pushing to `main` deploys automatically, with path filters so each side only
+redeploys when it changes:
 
-```bash
-curl -X POST http://localhost:8080/api/moxfield/sync-all-decks
-```
+- `.github/workflows/deploy-frontend.yml` (on `frontend/**`) - builds the SPA and
+  publishes it to GitHub Pages. The custom domain lives in
+  `frontend/public/CNAME`, and `VITE_API_BASE_URL` points the SPA at the API.
+- `.github/workflows/deploy-backend.yml` (on `src/**`) - builds a container image
+  with jib, pushes it to Artifact Registry, and deploys it to Cloud Run.
 
-### 3. Fetch deck details + apply legality
+Because the deployed SPA calls the API cross-origin, the Cloud Run service needs
+`APP_CORS_ALLOWED_ORIGINS` set to the site's origin. The required repository
+variables and secrets are listed in the backend workflow's header comment.
 
-Fetches the full decklist for each discovered deck, resolves its cards, and
-**validates pauper legality** (every card pauper-legal, ≤4 copies except basics
-and "any number" cards, ≥60 mainboard). Decks that fail are deleted. Requires
-the sidecar.
+## History
 
-```bash
-# Only decks not yet fetched (resumable - safe to re-run):
-curl -X POST http://localhost:8080/api/moxfield/sync-deck-details
-
-# Re-fetch and re-validate EVERY deck (e.g. after changing legality rules):
-curl -X POST "http://localhost:8080/api/moxfield/sync-deck-details?all=true"
-```
-
-### 4. Refresh card play statistics
-
-Recomputes the precomputed per-card statistics (deck counts and average
-quantities) that power the card-statistics grid, so the grid doesn't aggregate
-across every deck on each request. Run **after** step 3 (and any time the deck
-data changes).
-
-```bash
-curl -X POST http://localhost:8080/api/cards/statistics/refresh
-```
-
-### 5. Scrape archetype profiles + matchups from mtgdecks
-
-Scrapes two things from mtgdecks: the per-archetype card-inclusion profiles used
-to classify decks (stored in `archetype_card`), and the head-to-head matchup
-win-rate matrix (stored in `archetype_matchup`, surfaced on each archetype page).
-Uses the `card` table to map double-faced card front-face names to their full
-names, so run this **after** step 1. Requires the sidecar.
-
-```bash
-curl -X POST http://localhost:8080/api/archetypes/scrape
-```
-
-### 6. Classify decks into archetypes
-
-Scores every deck's mainboard against each archetype profile and stores the
-assigned archetype plus a confidence label. Run **after** steps 3 and 5, and
-re-run any time decks or profiles change.
-
-```bash
-# threshold is the minimum score to assign an archetype (else "Other"):
-curl -X POST "http://localhost:8080/api/archetypes/classify?threshold=0.15"
-```
-
-### Typical full rebuild
-
-```text
-1. scryfall/sync              → cards
-2. moxfield/sync-all-decks    → deck IDs
-3. moxfield/sync-deck-details → decklists + legality filtering
-4. cards/statistics/refresh   → precomputed card play stats
-5. archetypes/scrape          → archetype profiles + matchups
-6. archetypes/classify        → deck archetype labels
-```
+This started as a deck and card statistics site, built on scraped data from
+Scryfall, Moxfield and mtgdecks. That half of the app - the card database, deck
+browser, archetype classifier, scraping sidecar and the mana and life trackers -
+was removed deliberately in December 2026 to leave just the play tracking above.
+The code is in git history if it is ever wanted again.
